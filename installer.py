@@ -4,8 +4,9 @@ import os, sys, shutil, subprocess, tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 APP_NAME = "Gestor de Disco"
-VERSION = "5.1"
-EXE_NAME = "GestorDeDisco_v5.1.exe"
+VERSION = "6.0"
+EXE_NAME = "GestorDeDisco_v6.0.exe"
+CLI_NAME = "gdd.exe"
 
 
 def resource_path(rel):
@@ -26,9 +27,9 @@ class Installer(tk.Tk):
         frm.pack(fill="both", expand=True)
 
         ttk.Label(frm, text=f"Bem-vindo ao instalador do {APP_NAME}", font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        ttk.Label(frm, text="Este assistente instalara o aplicativo no seu computador.").pack(anchor="w", pady=(4, 12))
+        ttk.Label(frm, text="Este assistente instalará o aplicativo no seu computador.").pack(anchor="w", pady=(4, 12))
 
-        ttk.Label(frm, text="Pasta de instalacao:").pack(anchor="w")
+        ttk.Label(frm, text="Pasta de instalação:").pack(anchor="w")
         row = ttk.Frame(frm)
         row.pack(fill="x", pady=4)
         ttk.Entry(row, textvariable=self.install_dir, width=46).pack(side="left", fill="x", expand=True)
@@ -52,7 +53,7 @@ class Installer(tk.Tk):
     def _install(self):
         dest = self.install_dir.get().strip()
         if not dest:
-            messagebox.showerror("Erro", "Informe a pasta de instalacao.")
+            messagebox.showerror("Erro", "Informe a pasta de instalação.")
             return
         # check if app running
         try:
@@ -60,7 +61,7 @@ class Installer(tk.Tk):
             for proc in psutil.process_iter(["name"]):
                 pname = (proc.info["name"] or "").lower()
                 if pname.startswith("gestordedisco") and pname.endswith(".exe") and "setup" not in pname:
-                    if not messagebox.askyesno("App em execucao", "O Gestor de Disco esta aberto. Deseja fecha-lo para continuar?"):
+                    if not messagebox.askyesno("App em execução", "O Gestor de Disco está aberto. Deseja fechá-lo para continuar?"):
                         return
                     try:
                         proc.kill()
@@ -73,7 +74,7 @@ class Installer(tk.Tk):
             try:
                 out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE_NAME}"], capture_output=True, text=True, creationflags=0x08000000)
                 if EXE_NAME.lower() in out.stdout.lower():
-                    if not messagebox.askyesno("App em execucao", "O Gestor de Disco esta aberto. Deseja fecha-lo para continuar?"):
+                    if not messagebox.askyesno("App em execução", "O Gestor de Disco está aberto. Deseja fechá-lo para continuar?"):
                         return
                     subprocess.run(["taskkill", "/F", "/IM", EXE_NAME], capture_output=True, creationflags=0x08000000)
             except Exception:
@@ -86,9 +87,12 @@ class Installer(tk.Tk):
 
             src = resource_path(EXE_NAME)
             if not os.path.exists(src):
-                messagebox.showerror("Erro", f"Arquivo {EXE_NAME} nao encontrado no pacote.")
+                messagebox.showerror("Erro", f"Arquivo {EXE_NAME} não encontrado no pacote.")
                 return
             shutil.copy2(src, os.path.join(dest, EXE_NAME))
+            cli_src = resource_path(CLI_NAME)
+            if os.path.exists(cli_src):
+                shutil.copy2(cli_src, os.path.join(dest, CLI_NAME))
             self.progress["value"] = 50
             self.status.set("Criando atalhos...")
             self.update()
@@ -122,17 +126,18 @@ class Installer(tk.Tk):
             with open(uninst, "w", encoding="utf-8") as f:
                 f.write(f'@echo off\n')
                 f.write(f'taskkill /f /im {EXE_NAME} >nul 2>&1\n')
+                f.write(f'taskkill /f /im {CLI_NAME} >nul 2>&1\n')
                 f.write(f'rmdir /s /q "{dest}"\n')
                 f.write(f'del "%USERPROFILE%\\Desktop\\Gestor de Disco.lnk" >nul 2>&1\n')
                 f.write(f'del "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Gestor de Disco.lnk" >nul 2>&1\n')
-                f.write(f'echo Desinstalacao concluida.\n')
+                f.write(f'echo Desinstalação concluída.\n')
                 f.write(f'pause\n')
 
             self.progress["value"] = 100
-            self.status.set("Instalacao concluida!")
+            self.status.set("Instalação concluída!")
             self.update()
 
-            if messagebox.askyesno("Concluido", "Instalacao concluida. Deseja iniciar o Gestor de Disco agora?"):
+            if messagebox.askyesno("Concluído", "Instalação concluída. Deseja iniciar o Gestor de Disco agora?"):
                 subprocess.Popen([exe_path])
             self.destroy()
         except Exception as e:

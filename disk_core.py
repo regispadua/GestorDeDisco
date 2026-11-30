@@ -10,7 +10,7 @@ import ctypes
 from datetime import datetime
 
 APP_NAME = "Gestor de Disco"
-VERSION = "5.1"
+VERSION = "6.0"
 BUILD_DATE = "30/11/2026"
 AUTHOR = "Regis Padua"
 

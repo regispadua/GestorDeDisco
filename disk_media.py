@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Gestao de midias removiveis no Windows 11: pendrives, cartoes SD/microSD e USB.
+"""Gestão de mídias removíveis no Windows 11: pendrives, cartões SD/microSD e USB.
 
-Inclui deteccao detalhada, diagnostico SMART quando o controlador USB permite,
-testes de velocidade e superficie, formatacao, protecao contra escrita,
-ejectar com seguranca, verificacao com chkdsk e gravacao de ISO (USB bootavel).
+Inclui detecção detalhada, diagnóstico SMART quando o controlador USB permite,
+testes de velocidade e superfície, formatação, proteção contra escrita,
+ejetar com segurança, verificação com chkdsk e gravação de ISO (USB bootavel).
 """
 import ctypes
 import json
@@ -41,7 +41,7 @@ def _json(text):
 
 
 def list_removable_media():
-    """Pendrives/cartoes SD conectados, com particoes e volumes."""
+    """Pendrives/cartões SD conectados, com partições e volumes."""
     ps = (
         "$disks=Get-Disk | Where-Object { $_.BusType -in @('USB','SD','MMC','1394','1394A') -or $_.IsRemovable };"
         "$phys=@{}; Get-PhysicalDisk | ForEach-Object { $phys[[string]$_.DeviceId]=$_ };"
@@ -111,7 +111,7 @@ def _summarize_smart(data):
     if vals.get(197):
         out["messages"].append(f"Setores pendentes: {vals.get(197)}")
     if vals.get(198):
-        out["messages"].append(f"Setores nao corrigiveis: {vals.get(198)}")
+        out["messages"].append(f"Setores não corrigiveis: {vals.get(198)}")
     score = 100
     if out["health"] is False:
         score = 0
@@ -126,10 +126,10 @@ def _summarize_smart(data):
 
 
 def get_media_smart(disk_number):
-    """Le SMART de um pendrive/cartao quando o chip USB repassa os dados."""
+    """Le SMART de um pendrive/cartão quando o chip USB repassa os dados."""
     smartctl = find_smartctl()
     if not smartctl:
-        return None, "smartctl.exe nao encontrado."
+        return None, "smartctl.exe não encontrado."
     attempts = [
         ["-d", "sat", "/dev/pd%d" % disk_number],
         ["-d", "sat,12", "/dev/pd%d" % disk_number],
@@ -155,24 +155,24 @@ def get_media_smart(disk_number):
         try:
             data = json.loads(raw)
         except Exception:
-            last = "resposta nao-JSON"
+            last = "resposta não-JSON"
             continue
         if data.get("smartctl", {}).get("exit_status", 0) & 0x02:
-            last = "aparelho nao informa SMART por USB"
+            last = "aparelho não informa SMART por USB"
             continue
         info = _summarize_smart(data)
         if info and (info.get("health") is not None or info.get("temperature") is not None
                      or info.get("hours") is not None or info.get("wear") is not None):
             return info, ""
-        last = "SMART nao suportado por este controlador USB"
-    return None, last or "SMART indisponivel para esta midia."
+        last = "SMART não suportado por este controlador USB"
+    return None, last or "SMART indisponível para esta mídia."
 
 
 def get_media_details(disk_number):
-    """Ficha completa da midia: hardware, particoes, espaco e SMART."""
+    """Ficha completa da mídia: hardware, partições, espaço e SMART."""
     media = find_media(disk_number)
     if not media:
-        return {"error": "Midia removivel nao encontrada (pode ter sido ejetada)."}
+        return {"error": "Mídia removível não encontrada (pode ter sido ejetada)."}
     smart, msg = get_media_smart(disk_number)
     media["smart"] = smart
     media["smart_message"] = msg
@@ -187,19 +187,19 @@ def get_media_details(disk_number):
 
 
 def set_write_protection(disk_number, locked):
-    """Liga/desliga a protecao contra escrita (somente leitura) do disco inteiro."""
+    """Liga/desliga a proteção contra escrita (somente leitura) do disco inteiro."""
     val = "$true" if locked else "$false"
     out = _ps(f"Set-Disk -Number {int(disk_number)} -IsReadOnly {val} -ErrorAction Stop; 'OK'")
     return out == "OK", out
 
 
 def format_media(letter, fs="exFAT", label="", quick=True, allocation_mb=None):
-    """Formata o volume da midia (APAGA todos os dados)."""
+    """Formata o volume da mídia (APAGA todos os dados)."""
     fs = (fs or "exFAT").upper()
     fs = {"EXFAT": "exFAT", "NTFS": "NTFS", "FAT32": "FAT32"}.get(fs, "exFAT")
     letter = (letter or "").strip().rstrip(":")
     if not letter:
-        return False, "Letra de unidade invalida."
+        return False, "Letra de unidade inválida."
     safe_label = (label or "").replace('"', "").replace("'", "")[:32]
     au = f" -AllocationUnitSize {int(allocation_mb) * 1024 * 1024}" if allocation_mb else ""
     quickarg = " -Full" if not quick else ""
@@ -212,12 +212,12 @@ def format_media(letter, fs="exFAT", label="", quick=True, allocation_mb=None):
 
 
 def wipe_and_partition(disk_number, fs="exFAT", label="", partition_style="MBR"):
-    """Limpa a midia inteira e cria uma unica particao (estilo Rufus, modo rapido)."""
+    """Limpa a mídia inteira e cria uma única partição (estilo Rufus, modo rápido)."""
     media = find_media(disk_number)
     if not media:
-        return False, "Midia removivel nao encontrada."
+        return False, "Mídia removível não encontrada."
     if media.get("IsBoot") or media.get("IsSystem"):
-        return False, "BLOQUEADO: este disco contem o Windows em execucao."
+        return False, "BLOQUEADO: este disco contém o Windows em execução."
     fs = {"EXFAT": "exFAT", "NTFS": "NTFS", "FAT32": "FAT32"}.get((fs or "").upper(), "exFAT")
     style = "GPT" if str(partition_style).upper() == "GPT" else "MBR"
     safe_label = (label or "").replace("\n", " ")[:32]
@@ -231,7 +231,7 @@ def wipe_and_partition(disk_number, fs="exFAT", label="", partition_style="MBR")
         "exit\n"
     )
     rc, out = _run_diskpart(script, timeout=3600)
-    return rc == 0, out or ("Concluido." if rc == 0 else f"Erro {rc}")
+    return rc == 0, out or ("Concluído." if rc == 0 else f"Erro {rc}")
 
 
 def _run_diskpart(script_text, timeout=120):
@@ -273,7 +273,7 @@ def _volume_letters():
 
 
 def eject_media(letter):
-    """Ejeta o volume com seguranca (IOCTL_STORAGE_EJECT_MEDIA)."""
+    """Ejeta o volume com segurança (IOCTL_STORAGE_EJECT_MEDIA)."""
     letter = (letter or "").strip().rstrip(":").rstrip("\\")
     if len(letter) != 1:
         return False, "Informe a letra da unidade."
@@ -299,7 +299,7 @@ def eject_media(letter):
     )
     if not handle or handle == ctypes.c_void_p(-1).value:
         err = ctypes.get_last_error()
-        return False, f"Nao foi possivel abrir {letter}: (erro {err}). Feche arquivos abertos na midia."
+        return False, f"Não foi possível abrir {letter}: (erro {err}). Feche arquivos abertos na mídia."
     try:
         returned = wintypes.DWORD()
         prevent = ctypes.c_ubyte(0)
@@ -309,7 +309,7 @@ def eject_media(letter):
                                       None, 0, ctypes.byref(returned), None)
         if not ok:
             return False, f"O Windows recusou ejetar (erro {ctypes.get_last_error()})."
-        return True, "Midia ejetada. Pode remover com seguranca."
+        return True, "Mídia ejetada. Pode remover com segurança."
     finally:
         kernel32.CloseHandle(handle)
 
@@ -318,7 +318,7 @@ def check_filesystem(letter, fix=False):
     """Verifica a integridade do sistema de arquivos com chkdsk."""
     letter = (letter or "").strip().rstrip(":\\")
     if len(letter) != 1:
-        return 1, "Letra invalida."
+        return 1, "Letra inválida."
     args = ["chkdsk", f"{letter}:"] + (["/F"] if fix else [])
     try:
         out = subprocess.run(args, capture_output=True, text=True, timeout=3600, creationflags=NO_WIN)
@@ -333,38 +333,38 @@ def diskpart_clean(disk_number):
 
 
 def write_iso_to_media(iso_path, disk_number, progress_cb=None, cancel=None):
-    """Grava uma ISO/imagem .img crua na midia (cria pendrive bootavel).
+    """Grava uma ISO/imagem .img crua na mídia (cria pendrive bootavel).
 
-    Aviso: apaga todas as particoes e dados da midia. Somente midias removiveis.
+    Aviso: apaga todas as partições e dados da mídia. Somente mídias removíveis.
     """
     if not os.path.isfile(iso_path):
-        return False, "Arquivo de imagem nao encontrado."
+        return False, "Arquivo de imagem não encontrado."
     media = find_media(disk_number)
     if not media:
-        return False, "Midia removivel nao encontrada."
+        return False, "Mídia removível não encontrada."
     if media.get("IsBoot") or media.get("IsSystem"):
-        return False, "BLOQUEADO: este disco contem o Windows em execucao."
+        return False, "BLOQUEADO: este disco contém o Windows em execução."
     iso_size = os.path.getsize(iso_path)
     if iso_size > int(media.get("Size") or 0):
-        return False, "A imagem e maior que a capacidade da midia."
+        return False, "A imagem e maior que a capacidade da mídia."
     ok, out = set_write_protection(disk_number, False)
     if not ok:
-        return False, f"Nao foi possivel remover a protecao contra escrita: {out}"
+        return False, f"Não foi possível remover a proteção contra escrita: {out}"
     rc, out = diskpart_clean(disk_number)
     if rc != 0:
-        return False, f"Falha ao limpar a midia: {out}"
+        return False, f"Falha ao limpar a mídia: {out}"
     time.sleep(1)
     try:
         src = open(iso_path, "rb")
         dst = os.open(f"\\\\.\\PhysicalDrive{int(disk_number)}",
                       os.O_WRONLY | getattr(os, "O_BINARY", 0))
     except Exception as e:
-        return False, f"Nao foi possivel abrir a midia para gravacao: {e}"
+        return False, f"Não foi possível abrir a mídia para gravação: {e}"
     written = 0
     try:
         while True:
             if cancel is not None and cancel.is_set():
-                return False, "Gravacao cancelada. A midia ficou sem particoes; formate-a novamente."
+                return False, "Gravação cancelada. A mídia ficou sem partições; formate-a novamente."
             chunk = src.read(4 * 1024 * 1024)
             if not chunk:
                 break
@@ -382,18 +382,18 @@ def write_iso_to_media(iso_path, disk_number, progress_cb=None, cancel=None):
         except OSError:
             pass
     except Exception as e:
-        return False, f"Erro na gravacao: {e}"
+        return False, f"Erro na gravação: {e}"
     finally:
         src.close()
         os.close(dst)
     _ps("Update-HostStorageCache")
     if progress_cb:
-        progress_cb(100, "Gravacao concluida.")
-    return True, "Imagem gravada. A midia esta pronta para boot (verifique na BIOS/UEFI)."
+        progress_cb(100, "Gravação concluída.")
+    return True, "Imagem gravada. A mídia está pronta para boot (verifique na BIOS/UEFI)."
 
 
 def media_space_report(letter, top=15, progress_cb=None):
-    """Resumo de espaco por pasta de topo na midia (rapido, sem hash)."""
+    """Resumo de espaço por pasta de topo na mídia (rápido, sem hash)."""
     from disk_core import scan_tree_parallel
     import threading
     root = f"{letter.rstrip(':')}:\\"
@@ -411,3 +411,51 @@ def media_space_report(letter, top=15, progress_cb=None):
 
 def refresh_volumes():
     _ps("Update-HostStorageCache")
+
+
+def secure_erase_disk(disk_number, method="zeros", progress_cb=None):
+    """Apaga a mídia inteira com segurança.
+
+    method='zeros'    -> diskpart 'clean all' (sobrescreve todos os setores com zero)
+    method='sanitize' -> tenta SANITIZE BLOCK/CRYPTO via smartctl (quando suportado)
+    """
+    media = find_media(disk_number)
+    if not media:
+        return False, "Mídia removível não encontrada."
+    if media.get("IsBoot") or media.get("IsSystem"):
+        return False, "BLOQUEADO: este disco contém o Windows em execução."
+    if progress_cb:
+        progress_cb(1, "Preparando apagamento seguro...")
+    if str(method).lower() == "sanitize":
+        smartctl = find_smartctl()
+        if not smartctl:
+            return False, "smartctl.exe não encontrado."
+        attempts = [
+            ["-d", "sat", f"/dev/pd{int(disk_number)}"],
+            ["-d", "nvme", f"/dev/pd{int(disk_number)}"],
+            [f"/dev/pd{int(disk_number)}"],
+            [f"/dev/sd{int(disk_number)}"],
+        ]
+        last = ""
+        for devargs in attempts:
+            if progress_cb:
+                progress_cb(5, f"Tentando SANITIZE em {' '.join(devargs)}...")
+            try:
+                out = subprocess.run([smartctl, "-s", "sanitize=block"] + devargs,
+                                     capture_output=True, text=True, timeout=120,
+                                     creationflags=NO_WIN)
+                text = ((out.stdout or "") + (out.stderr or "")).strip()
+                if out.returncode == 0:
+                    if progress_cb:
+                        progress_cb(100, "SANITIZE iniciado. A mídia pode ficar ocupada por vários minutos.")
+                    return True, text or "SANITIZE BLOCK iniciado."
+                last = text
+            except Exception as e:
+                last = str(e)
+        return False, last or "Este controlador/mídia não suporta SANITIZE via smartctl."
+    if progress_cb:
+        progress_cb(3, "Apagando todos os setores (clean all). Pode levar horas em mídias grandes...")
+    rc, out = _run_diskpart(f"select disk {int(disk_number)}\nclean all\nexit\n", timeout=12 * 3600)
+    if progress_cb:
+        progress_cb(100, "Apagamento concluído." if rc == 0 else "Falha no apagamento.")
+    return rc == 0, out or ("Mídia apagada com zeros." if rc == 0 else f"Erro {rc}")
