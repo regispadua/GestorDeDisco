@@ -1,6 +1,6 @@
-# Gestor de Disco v5.0
+# Gestor de Disco v5.1
 
-Suite completa de gestão de armazenamento, diagnóstico SMART/NVMe, partições, benchmark, clonagem, backup montável em VHDX e análise/descriptografia BitLocker para **Windows 11**.
+Suite completa de gestão de armazenamento, diagnóstico SMART/NVMe, partições, benchmark, clonagem, backup montável em VHDX, análise/descriptografia BitLocker, leitura de sistemas de arquivos Linux/macOS e gestão completa de mídias removíveis para **Windows 11**.
 
 ---
 
@@ -76,14 +76,33 @@ Suite completa de gestão de armazenamento, diagnóstico SMART/NVMe, partições
 
 ---
 
+### 9. Sistemas de Arquivos Linux & macOS
+- **Detecção por superbloco**, sem instalar drivers ou WSL: **ext2, ext3, ext4, Btrfs, XFS, F2FS, Linux Swap, LUKS**, **APFS (macOS), HFS+/HFSX**, além de **ISO 9660, UDF, NTFS, exFAT, FAT32 e ReFS**.
+- Mostra rótulo, UUID, tamanho, espaço livre, tamanho de bloco, recursos (extents, 64-bit, journal, metadata_csum) e se o volume está **criptografado (LUKS/FileVault)**.
+- **Navegador interno para ext2/ext3/ext4:** abre pastas, lista arquivos com tamanho/inode e **extrai arquivos ou árvores inteiras** para o Windows, inclusive a partir de **imagens `.img`/`.iso`**.
+- Partições sem letra (típicas de Linux) são lidas diretamente do disco físico com Administrador.
+
+![Aba Sistemas de Arquivos Linux e macOS](docs/screenshots/08_fs_linux_macos.png)
+
+---
+
+### 10. Mídias Removíveis (Pendrives, Cartões SD/microSD e USB)
+- **Detecção completa:** modelo, serial, conexão (USB/SD/MMC), tipo de mídia, tabela de partições, volumes, espaço livre, saúde informada pelo Windows e estado de **proteção contra escrita**.
+- **Diagnóstico:** SMART quando o controlador USB repassa os dados (temperatura, horas, desgaste, setores realocados), **teste de velocidade** (escrita/leitura sequencial e 4K) e **varredura de superfície** não destrutiva.
+- **Manutenção:** **chkdsk** somente leitura, **formatar** em exFAT/NTFS/FAT32, **apagar e reparticionar** (MBR/GPT), **proteger/desproteger escrita** e **ejetar com segurança**.
+- **Criar USB bootável:** grava ISO/IMG crua na mídia (estilo Rufus) com barra de progresso, validação de capacidade e bloqueio de discos de sistema.
+- **Análise de espaço:** mostra as maiores pastas e a contagem de arquivos da mídia.
+
+---
+
 ## Download e Instalação (Windows 11)
 
 Baixe na página de **[Releases](https://github.com/regispadua/GestorDeDisco/releases)**:
 
-- **`GestorDeDisco_Setup_v5.0.exe`** — Instalador completo (pede UAC, fecha versões anteriores abertas e cria atalhos no Desktop e Menu Iniciar).
-- **`GestorDeDisco_v5.0.exe`** — Versão portátil (*standalone*), pronta para rodar sem instalar.
+- **`GestorDeDisco_Setup_v5.1.exe`** — Instalador completo (pede UAC, fecha versões anteriores abertas e cria atalhos no Desktop e Menu Iniciar).
+- **`GestorDeDisco_v5.1.exe`** — Versão portátil (*standalone*), pronta para rodar sem instalar.
 
-> **Nota:** Funções de sistema (BitLocker, Clonagem física, VHDX, MBR→GPT, Redimensionar/Formatar e Teste de Superfície) exigem privilégios de Administrador — clique em **"Reiniciar como Administrador (UAC)"** no topo da janela quando necessário.
+> **Nota:** Funções de sistema (BitLocker, Clonagem física, VHDX, MBR→GPT, Redimensionar/Formatar, leitura de discos sem letra, gravação de ISO e Teste de Superfície) exigem privilégios de Administrador — clique em **"Reiniciar como Administrador (UAC)"** no topo da janela quando necessário. **Formatar, reparticionar e gravar ISO apagam todos os dados da mídia** e pedem confirmação digitada.
 
 ---
 
@@ -97,11 +116,11 @@ python disk_manager.py
 ### Compilar Executável + Instalador
 
 ```bash
-pyinstaller --noconfirm --onefile --windowed --name GestorDeDisco_v5.0 --add-binary "C:\Program Files\smartmontools\bin\smartctl.exe;." --add-data "C:\Program Files\smartmontools\bin\drivedb.h;." --hidden-import matplotlib --hidden-import send2trash --hidden-import disk_core --hidden-import disk_tools disk_manager.py
-pyinstaller --noconfirm --onefile --windowed --name GestorDeDisco_Setup_v5.0 --add-data "dist/GestorDeDisco_v5.0.exe;." --hidden-import psutil installer.py
+pyinstaller --noconfirm --onefile --windowed --name GestorDeDisco_v5.1 --add-binary "C:\Program Files\smartmontools\bin\smartctl.exe;." --add-data "C:\Program Files\smartmontools\bin\drivedb.h;." --hidden-import matplotlib --hidden-import send2trash --hidden-import disk_core --hidden-import disk_tools --hidden-import disk_filesystems --hidden-import disk_media disk_manager.py
+pyinstaller --noconfirm --onefile --windowed --name GestorDeDisco_Setup_v5.1 --add-data "dist/GestorDeDisco_v5.1.exe;." --hidden-import psutil installer.py
 ```
 
 ---
 
 ## Autor
-**Regis Padua** — Versão `5.0` (30/11/2026)
+**Regis Padua** — Versão `5.1` (30/11/2026)

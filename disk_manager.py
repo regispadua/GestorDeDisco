@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Gestor de Disco v5.0 - Suite completa estilo Pro para Windows 11."""
+"""Gestor de Disco v5.1 - Suite completa estilo Pro para Windows 11."""
 import os
 import threading
 import subprocess
@@ -30,6 +30,15 @@ from disk_tools import (
     resize_partition, format_volume_pro, set_volume_label,
     create_or_update_vhdx_backup, mount_vhdx, dismount_vhdx, schedule_backup_task,
     wipe_free_space, shred_file, list_vss_shadows,
+)
+from disk_filesystems import (
+    FS_EXT2, FS_EXT3, FS_EXT4, FS_UNKNOWN, analyze_disks, probe_image,
+    open_ext, extract_tree,
+)
+from disk_media import (
+    list_removable_media, get_media_details, get_media_smart, set_write_protection,
+    format_media, wipe_and_partition, eject_media, check_filesystem,
+    write_iso_to_media, media_space_report, refresh_volumes,
 )
 
 SMART_GUIDE = """Guia Rapido de Atributos SMART / NVMe:
@@ -79,6 +88,8 @@ class DiskManagerApp(tk.Tk):
         self.clone_tab = ttk.Frame(self.nb)
         self.bit_tab = ttk.Frame(self.nb)
         self.sec_tab = ttk.Frame(self.nb)
+        self.fs_tab = ttk.Frame(self.nb)
+        self.media_tab = ttk.Frame(self.nb)
 
         self.nb.add(self.space_tab, text="Espaco")
         self.nb.add(self.health_tab, text="Saude SMART")
@@ -89,6 +100,8 @@ class DiskManagerApp(tk.Tk):
         self.nb.add(self.clone_tab, text="Clonagem & Backup VHDX")
         self.nb.add(self.bit_tab, text="Criptografia (BitLocker)")
         self.nb.add(self.sec_tab, text="Seguranca & VSS")
+        self.nb.add(self.fs_tab, text="FS Linux & macOS")
+        self.nb.add(self.media_tab, text="Midias Removiveis")
 
         self._build_space()
         self._build_health()
@@ -99,6 +112,8 @@ class DiskManagerApp(tk.Tk):
         self._build_clone()
         self._build_bitlocker()
         self._build_security()
+        self._build_filesystems()
+        self._build_media()
         self._apply_theme()
 
     def fmt(self, b):
@@ -1689,6 +1704,620 @@ class DiskManagerApp(tk.Tk):
             return
         self.vss_text.delete("1.0", "end")
         self.vss_text.insert("1.0", list_vss_shadows())
+
+    # ===== 10. SISTEMAS DE ARQUIVOS LINUX / MACOS =====
+    def _build_filesystems(self):
+        frm = ttk.Frame(self.fs_tab, padding=8)
+        frm.pack(fill="both", expand=True)
+
+        top = ttk.Frame(frm)
+        top.pack(fill="x", pady=(0, 4))
+        ttk.Button(top, text="Analisar discos e particoes", command=self._load_filesystems).pack(side="left")
+        ttk.Button(top, text="Abrir imagem (.img / .iso)...", command=self._open_image_probe).pack(side="left", padx=6)
+        ttk.Button(top, text="Navegar / Extrair (ext2/3/4)", command=self._browse_selected_fs).pack(side="left")
+        ttk.Label(top, text="Leitura direta dos superblocos: ext2/3/4, Btrfs, XFS, F2FS, LUKS, APFS, HFS+, ISO, swap",
+                  foreground="#666").pack(side="left", padx=12)
+
+        self.fs_status = tk.StringVar(value="Pronto. Use Administrador para ler particoes sem letra (Linux/macOS).")
+        ttk.Label(frm, textvariable=self.fs_status).pack(anchor="w")
+
+        cols = ("disk", "part", "letra", "modelo", "fs", "rotulo", "tamanho", "livre", "cripto", "detalhe")
+        self.fstree = ttk.Treeview(frm, columns=cols, show="headings")
+        for c, w, t in (
+            ("disk", 55, "Disco"), ("part", 50, "Part."), ("letra", 50, "Letra"),
+            ("modelo", 150, "Modelo"), ("fs", 130, "Sistema"), ("rotulo", 110, "Rotulo"),
+            ("tamanho", 95, "Tamanho"), ("livre", 95, "Livre"), ("cripto", 80, "Cripto"),
+            ("detalhe", 280, "Detalhes"),
+        ):
+            self.fstree.heading(c, text=t)
+            self.fstree.column(c, width=w)
+        self.fstree.pack(fill="both", expand=True, pady=4)
+        self.fstree.bind("<Double-1>", lambda e: self._browse_selected_fs())
+        self._fs_data = []
+
+        info = (
+            "Dica: particoes Linux aparecem sem letra no Windows. O app identifica o tipo pelo superbloco "
+            "e, para ext2/ext3/ext4, permite abrir pastas e extrair arquivos sem driver ou WSL. "
+            "Volumes LUKS/FileVault sao identificados como criptografados (a senha nao e pedida)."
+        )
+        ttk.Label(frm, text=info, wraplength=1100, foreground="#555").pack(anchor="w")
+
+    def _load_filesystems(self):
+        if not self._ensure_admin("Analisar sistemas de arquivos de outros SO"):
+            return
+        self.fs_status.set("Lendo superblocos de todas as particoes...")
+        def worker():
+            try:
+                parts = analyze_disks()
+                self.after(0, lambda: self._render_filesystems(parts))
+            except Exception as e:
+                self.after(0, lambda err=e: self.fs_status.set(f"Erro: {err}"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _render_filesystems(self, parts):
+        self._fs_data = parts
+        self.fstree.delete(*self.fstree.get_children())
+        known = 0
+        for p in parts:
+            fs = p.get("fs") or FS_UNKNOWN
+            if fs != FS_UNKNOWN:
+                known += 1
+            self.fstree.insert("", "end", values=(
+                p.get("DiskNumber"), p.get("PartitionNumber"),
+                p.get("DriveLetter") or "-", (p.get("Model") or "")[:38],
+                fs, p.get("label") or "-", self.fmt(p.get("total") or 0),
+                self.fmt(p.get("free") or 0) if p.get("free") else "-",
+                "SIM" if p.get("encrypted") else "-",
+                p.get("error") or p.get("detail") or "-",
+            ))
+        self.fs_status.set(f"{len(parts)} particao(oes) analisada(s); {known} com sistema reconhecido.")
+
+    def _selected_fs(self):
+        sel = self.fstree.selection()
+        if not sel:
+            messagebox.showinfo("Info", "Selecione uma particao na tabela.")
+            return None
+        return self._fs_data[self.fstree.index(sel[0])]
+
+    def _browse_selected_fs(self):
+        p = self._selected_fs()
+        if not p:
+            return
+        if (p.get("fs") or "") not in (FS_EXT2, FS_EXT3, FS_EXT4):
+            messagebox.showinfo("Navegador ext", f"Esta particao e {p.get('fs')}.\nO navegador interno le ext2/ext3/ext4 (ou imagens .img).")
+            return
+        if not p.get("Offset"):
+            messagebox.showerror("Erro", "Offset da particao indisponivel.")
+            return
+        dev = f"\\\\.\\PhysicalDrive{int(p['DiskNumber'])}"
+        self._open_ext_browser(dev, int(p["Offset"]),
+                               f"{p.get('label') or 'ext'} - Disco {p.get('DiskNumber')} Particao {p.get('PartitionNumber')}")
+
+    def _open_image_probe(self):
+        path = filedialog.askopenfilename(
+            title="Abrir imagem de disco (.img, .iso, .dd)",
+            filetypes=[("Imagens de disco", "*.img *.iso *.dd *.raw *.bin"), ("Todos", "*.*")],
+        )
+        if not path:
+            return
+        self.fs_status.set("Analisando imagem...")
+        def worker():
+            try:
+                info = probe_image(path)
+                def ui():
+                    desc = (f"Sistema: {info.get('fs')}\nRotulo: {info.get('label') or '-'}\n"
+                            f"Tamanho: {self.fmt(info.get('total') or 0)}\nBloco: {info.get('block_size')} bytes\n"
+                            f"Criptografado: {'Sim' if info.get('encrypted') else 'Nao'}\n"
+                            f"Detalhes: {info.get('detail') or '-'}\nRecursos: {', '.join(info.get('features') or []) or '-'}")
+                    self.fs_status.set(f"Imagem: {os.path.basename(path)} - {info.get('fs')}")
+                    messagebox.showinfo("Analise da imagem", desc)
+                    if (info.get("fs") or "") in (FS_EXT2, FS_EXT3, FS_EXT4):
+                        self._open_ext_browser(path, 0, f"Imagem {os.path.basename(path)}")
+                self.after(0, ui)
+            except Exception as e:
+                self.after(0, lambda err=e: messagebox.showerror("Erro", f"Nao foi possivel analisar a imagem:\n{err}"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _open_ext_browser(self, path, offset, title):
+        try:
+            vol, src = open_ext(path, offset)
+        except Exception as e:
+            messagebox.showerror("Erro", f"Nao foi possivel abrir o volume ext:\n{e}")
+            return
+        win = tk.Toplevel(self)
+        win.title(f"Navegador ext - {title}")
+        win.geometry("960x600")
+        bar = ttk.Frame(win, padding=6)
+        bar.pack(fill="x")
+        path_var = tk.StringVar(value="/")
+        status_var = tk.StringVar(value="")
+        back_btn = ttk.Button(bar, text="Voltar (..)")
+        back_btn.pack(side="left")
+        ttk.Label(bar, textvariable=path_var).pack(side="left", padx=10)
+        extract_btn = ttk.Button(bar, text="Extrair selecionado...")
+        extract_btn.pack(side="right", padx=4)
+
+        cols = ("tipo", "tamanho", "inode")
+        tree = ttk.Treeview(win, columns=cols, show="tree headings")
+        tree.heading("#0", text="Nome")
+        tree.heading("tipo", text="Tipo")
+        tree.heading("tamanho", text="Tamanho")
+        tree.heading("inode", text="Inode")
+        tree.column("#0", width=520)
+        tree.column("tipo", width=100)
+        tree.column("tamanho", width=120)
+        tree.column("inode", width=80)
+        tree.pack(fill="both", expand=True, padx=6)
+        sb = ttk.Scrollbar(win, orient="vertical", command=tree.yview)
+        sb.place(relx=1.0, rely=0.5, anchor="e")
+        tree.configure(yscrollcommand=sb.set)
+        ttk.Label(win, textvariable=status_var, padding=6).pack(fill="x")
+
+        state = {"stack": [(2, "/")], "entries": []}
+        info = vol.volume_info()
+        status_var.set(f"{info['fs'].upper()} {info.get('label') or ''} | {len(info.get('features') or [])} recursos | "
+                       f"livre {self.fmt(info.get('free') or 0)} de {self.fmt(info.get('total') or 0)}")
+
+        def load(ino, display):
+            status_var.set("Lendo diretorio...")
+
+            def worker():
+                try:
+                    entries = vol.listdir(ino)
+                    def ui():
+                        tree.delete(*tree.get_children())
+                        state["entries"] = entries
+                        for e in entries:
+                            tree.insert("", "end", text=e["name"], values=(
+                                e["type"],
+                                self.fmt(e["size"]) if e["type"] != "Pasta" else "<pasta>",
+                                e["inode"],
+                            ))
+                        path_var.set(display)
+                        status_var.set(f"{len(entries)} item(ns). Duplo clique abre pastas ou extrai arquivos.")
+                    self.after(0, ui)
+                except Exception as e:
+                    self.after(0, lambda err=e: status_var.set(f"Erro ao ler pasta: {err}"))
+            threading.Thread(target=worker, daemon=True).start()
+
+        def go_back():
+            if len(state["stack"]) > 1:
+                state["stack"].pop()
+                ino, display = state["stack"][-1]
+                load(ino, display)
+
+        def open_sel(event=None):
+            sel = tree.selection()
+            if not sel:
+                return
+            idx = tree.index(sel[0])
+            e = state["entries"][idx]
+            if e["type"] == "Pasta":
+                new_display = path_var.get().rstrip("/") + "/" + e["name"]
+                state["stack"].append((e["inode"], new_display))
+                load(e["inode"], new_display)
+            else:
+                extract(e)
+
+        def extract(e=None):
+            sel = tree.selection()
+            if not sel and e is None:
+                return
+            if e is None:
+                e = state["entries"][tree.index(sel[0])]
+            dest = filedialog.askdirectory(parent=win, title="Pasta de destino para extracao")
+            if not dest:
+                return
+            status_var.set("Extraindo...")
+
+            def worker():
+                try:
+                    counter = extract_tree(vol, e["inode"], e["name"], dest,
+                                           progress_cb=lambda pct: self.after(0, lambda: status_var.set(f"Extraindo... {pct}%")))
+                    self.after(0, lambda: status_var.set(
+                        f"Extraido: {counter['files']} arquivo(s), {self.fmt(counter['bytes'])} em {dest}"))
+                except Exception as err:
+                    self.after(0, lambda: status_var.set(f"Erro na extracao: {err}"))
+            threading.Thread(target=worker, daemon=True).start()
+
+        back_btn.configure(command=go_back)
+        tree.bind("<Double-1>", open_sel)
+        extract_btn.configure(command=extract)
+
+        def on_close():
+            try:
+                src.close()
+            except Exception:
+                pass
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", on_close)
+        load(2, "/")
+
+    # ===== 11. MIDIAS REMOVIVEIS =====
+    def _build_media(self):
+        frm = ttk.Frame(self.media_tab, padding=8)
+        frm.pack(fill="both", expand=True)
+
+        row1 = ttk.Frame(frm)
+        row1.pack(fill="x", pady=2)
+        ttk.Button(row1, text="Atualizar midias", command=self._load_media).pack(side="left")
+        ttk.Button(row1, text="Detalhes / Saude (SMART)", command=self._media_details).pack(side="left", padx=4)
+        ttk.Button(row1, text="Teste de velocidade", command=self._media_speed).pack(side="left", padx=2)
+        ttk.Button(row1, text="Verificar superficie (Admin)", command=self._media_surface).pack(side="left", padx=4)
+        ttk.Button(row1, text="Verificar sistema de arquivos (chkdsk)", command=self._media_check).pack(side="left")
+
+        row2 = ttk.Frame(frm)
+        row2.pack(fill="x", pady=2)
+        ttk.Button(row2, text="Formatar volume...", command=self._media_format).pack(side="left")
+        ttk.Button(row2, text="Apagar e reparticionar...", command=self._media_prepare).pack(side="left", padx=4)
+        ttk.Button(row2, text="Gravar ISO (criar USB bootavel)...", command=self._media_write_iso).pack(side="left")
+        ttk.Button(row2, text="Ejetar com seguranca", command=self._media_eject).pack(side="left", padx=4)
+        ttk.Button(row2, text="Proteger / Desproteger escrita", command=self._media_write_protect).pack(side="left")
+        ttk.Button(row2, text="Analisar espaco da midia", command=self._media_space).pack(side="left", padx=4)
+
+        self.media_status = tk.StringVar(value="Conecte um pendrive ou cartao SD e clique em Atualizar midias.")
+        ttk.Label(frm, textvariable=self.media_status).pack(anchor="w", pady=(2, 2))
+
+        cols = ("disk", "modelo", "barramento", "tipo", "capacidade", "letras", "fs", "livre", "protecao", "saude")
+        self.mtree = ttk.Treeview(frm, columns=cols, show="headings", height=8)
+        for c, w, t in (
+            ("disk", 50, "Disco"), ("modelo", 220, "Modelo"), ("barramento", 90, "Conexao"),
+            ("tipo", 100, "Tipo"), ("capacidade", 100, "Capacidade"), ("letras", 80, "Letras"),
+            ("fs", 110, "Sistema"), ("livre", 100, "Livre"), ("protecao", 80, "Escrita"),
+            ("saude", 100, "Saude"),
+        ):
+            self.mtree.heading(c, text=t)
+            self.mtree.column(c, width=w)
+        self.mtree.pack(fill="x", pady=4)
+        self.mtree.bind("<<TreeviewSelect>>", self._media_show_selected)
+        self._media_data = []
+
+        self.media_prog = ttk.Progressbar(frm, mode="determinate", maximum=100)
+        self.media_prog.pack(fill="x", pady=(2, 4))
+
+        self.media_text = tk.Text(frm, height=12, wrap="word")
+        self.media_text.pack(fill="both", expand=True)
+        self._load_media()
+
+    def _load_media(self):
+        self.media_status.set("Procurando midias removiveis...")
+        def worker():
+            try:
+                items = list_removable_media()
+                def ui():
+                    self._media_data = items
+                    self.mtree.delete(*self.mtree.get_children())
+                    for m in items:
+                        parts = m.get("Partitions") or []
+                        letters = ", ".join(f"{p.get('DriveLetter')}:" for p in parts if p.get("DriveLetter")) or "-"
+                        fs = ", ".join(sorted({p.get("FileSystem") for p in parts if p.get("FileSystem")})) or "-"
+                        free = sum(int(p.get("Free") or 0) for p in parts)
+                        self.mtree.insert("", "end", values=(
+                            m.get("Number"), (m.get("Model") or "")[:40], m.get("BusType") or "-",
+                            m.get("MediaType") or "Removivel", self.fmt(m.get("Size") or 0),
+                            letters, fs, self.fmt(free) if free else "-",
+                            "Somente leitura" if m.get("IsReadOnly") else "Livre",
+                            m.get("Health") or "-",
+                        ))
+                    if items:
+                        self.media_status.set(f"{len(items)} midia(s) removivel(is) detectada(s).")
+                    else:
+                        self.media_status.set("Nenhuma midia removivel detectada. Conecte um pendrive ou cartao SD.")
+                self.after(0, ui)
+            except Exception as e:
+                self.after(0, lambda err=e: self.media_status.set(f"Erro: {err}"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _selected_media(self):
+        sel = self.mtree.selection()
+        if not sel:
+            messagebox.showinfo("Info", "Selecione uma midia na tabela.")
+            return None
+        idx = self.mtree.index(sel[0])
+        if idx >= len(self._media_data):
+            return None
+        return self._media_data[idx]
+
+    def _media_letter(self, media):
+        for p in media.get("Partitions") or []:
+            if p.get("DriveLetter"):
+                return p["DriveLetter"]
+        return None
+
+    def _media_show_selected(self, event=None):
+        m = self._selected_media()
+        if not m:
+            return
+        lines = [
+            f"Modelo: {m.get('Model') or '-'}",
+            f"Numero do disco: {m.get('Number')}   Conexao: {m.get('BusType')}   Tipo: {m.get('MediaType') or '-'}",
+            f"Serial: {m.get('Serial') or '-'}   Tabela: {m.get('PartitionStyle') or '-'}",
+            f"Capacidade: {self.fmt(m.get('Size') or 0)}   Saude: {m.get('Health') or '-'}   Estado: {m.get('Operational') or '-'}",
+            f"Protecao contra escrita: {'ATIVA (somente leitura)' if m.get('IsReadOnly') else 'desativada'}",
+            "",
+            "Particoes:",
+        ]
+        for p in m.get("Partitions") or []:
+            lines.append(
+                f"  #{p.get('PartitionNumber')}  {p.get('DriveLetter') or '-'}:  "
+                f"{p.get('FileSystem') or '-'}  {p.get('Label') or ''}  "
+                f"{self.fmt(p.get('Size') or 0)}  livre {self.fmt(p.get('Free') or 0)}"
+            )
+        if not (m.get("Partitions") or []):
+            lines.append("  (sem particoes / midia virgem)")
+        self.media_text.delete("1.0", "end")
+        self.media_text.insert("1.0", "\n".join(lines))
+
+    def _media_details(self):
+        m = self._selected_media()
+        if not m:
+            return
+        self.media_status.set("Lendo SMART e detalhes da midia...")
+        def worker():
+            try:
+                d = get_media_details(int(m["Number"]))
+                def ui():
+                    if d.get("error"):
+                        self.media_status.set(d["error"])
+                        return
+                    s = d.get("smart") or {}
+                    lines = [
+                        f"Modelo: {d.get('Model') or '-'}",
+                        f"Serial: {d.get('Serial') or '-'}   Conexao: {d.get('BusType')}",
+                        f"Capacidade: {self.fmt(d.get('Size') or 0)}   Alocado: {self.fmt(d.get('allocated') or 0)}   "
+                        f"Nao alocado: {self.fmt(d.get('unallocated') or 0)}",
+                        f"Saude informada pelo Windows: {d.get('Health') or '-'}",
+                        "",
+                        "Diagnostico SMART:",
+                    ]
+                    if s:
+                        lines += [
+                            f"  Modelo interno: {s.get('model') or '-'}   Firmware: {s.get('firmware') or '-'}",
+                            f"  Temperatura: {s.get('temperature') if s.get('temperature') is not None else 'n/d'} C",
+                            f"  Horas ligado: {s.get('hours') if s.get('hours') is not None else 'n/d'}",
+                            f"  Saude SMART: {'APROVADO' if s.get('health') else ('FALHOU' if s.get('health') is False else 'n/d')}",
+                            f"  Score estimado: {s.get('score')}%   Desgaste: {s.get('wear') if s.get('wear') is not None else 'n/d'}%",
+                        ]
+                        if s.get("messages"):
+                            lines += ["  " + msg for msg in s["messages"]]
+                    else:
+                        lines.append(f"  {d.get('smart_message') or 'SMART nao disponivel (comum em pendrives e cartoes).'}")
+                    lines += ["", "Dica: para testar o desempenho real use 'Teste de velocidade'; para setores use 'Verificar superficie'."]
+                    self.media_text.delete("1.0", "end")
+                    self.media_text.insert("1.0", "\n".join(lines))
+                    self.media_status.set("Detalhes atualizados.")
+                self.after(0, ui)
+            except Exception as e:
+                self.after(0, lambda err=e: self.media_status.set(f"Erro: {err}"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _media_speed(self):
+        m = self._selected_media()
+        if not m:
+            return
+        letter = self._media_letter(m)
+        if not letter:
+            messagebox.showerror("Erro", "A midia nao tem volume com letra. Formate-a primeiro.")
+            return
+        self.media_prog["value"] = 0
+        self.media_status.set(f"Testando velocidade de {letter}: (64 MB)...")
+        def worker():
+            try:
+                res = run_benchmark(f"{letter}:\\", size_mb=64,
+                                    progress_cb=lambda pct, txt: self.after(0, lambda: (self.media_prog.__setitem__("value", pct), self.media_status.set(txt))))
+                def ui():
+                    lines = [
+                        f"Teste de velocidade em {letter}:",
+                        f"  Escrita sequencial: {res.get('seq_write_mb_s', 0):.2f} MB/s",
+                        f"  Leitura sequencial: {res.get('seq_read_mb_s', 0):.2f} MB/s",
+                        f"  Leitura aleatoria 4K: {res.get('rand4k_iops', 0):.0f} IOPS ({res.get('rand4k_mb_s', 0):.2f} MB/s)",
+                        "",
+                        "Referencia: USB 2.0 ~ 20-40 MB/s; USB 3.0 ~ 80-150 MB/s; SSD externo ~ 400+ MB/s.",
+                    ]
+                    self.media_text.delete("1.0", "end")
+                    self.media_text.insert("1.0", "\n".join(lines))
+                    self.media_status.set("Teste de velocidade concluido.")
+                self.after(0, ui)
+            except Exception as e:
+                self.after(0, lambda err=e: self.media_status.set(f"Erro no teste: {err}"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _media_surface(self):
+        m = self._selected_media()
+        if not m or not self._ensure_admin("Verificar superficie da midia"):
+            return
+        dev = f"\\\\.\\PhysicalDrive{int(m['Number'])}"
+        self.media_prog["value"] = 0
+        self.media_status.set("Verificando superficie (nao destrutivo)...")
+        def worker():
+            try:
+                res = run_surface_scan(dev, int(m.get("Size") or 0), num_blocks=200,
+                                       progress_cb=lambda pct, blocks: self.after(0, lambda: (self.media_prog.__setitem__("value", pct), self.media_status.set(f"Superficie: {pct}%"))))
+                def ui():
+                    total = len(res) if res else 0
+                    bad = sum(1 for _i, _ms, ok in res if not ok)
+                    slow = sum(1 for _i, ms, ok in res if ok and ms > 150)
+                    lines = [f"Superficie: {total} blocos testados",
+                             f"  Lentos (>150 ms): {slow}",
+                             f"  Erros de leitura: {bad}",
+                             "",
+                             "Resultado: " + ("ATENCAO - possiveis setores defeituosos." if bad or slow > 5 else "midia saudavel.")]
+                    self.media_text.delete("1.0", "end")
+                    self.media_text.insert("1.0", "\n".join(lines))
+                    self.media_status.set("Verificacao de superficie concluida.")
+                self.after(0, ui)
+            except Exception as e:
+                self.after(0, lambda err=e: self.media_status.set(f"Erro: {err}"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _media_check(self):
+        m = self._selected_media()
+        if not m:
+            return
+        letter = self._media_letter(m)
+        if not letter:
+            messagebox.showerror("Erro", "A midia nao tem volume com letra.")
+            return
+        self.media_status.set(f"Executando chkdsk {letter}: (somente leitura)...")
+        def worker():
+            rc, out = check_filesystem(letter, fix=False)
+            def ui():
+                self.media_text.delete("1.0", "end")
+                self.media_text.insert("1.0", out[-8000:])
+                self.media_status.set(f"chkdsk concluido (codigo {rc}).")
+            self.after(0, ui)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _media_format(self):
+        m = self._selected_media()
+        if not m:
+            return
+        letter = self._media_letter(m)
+        if not letter:
+            messagebox.showerror("Erro", "A midia nao tem volume com letra. Use 'Apagar e reparticionar'.")
+            return
+        fs = simpledialog.askstring("Formatar midia", "Sistema de arquivos (exFAT, NTFS ou FAT32):", initialvalue="exFAT")
+        if not fs:
+            return
+        fs = fs.upper()
+        if fs not in ("EXFAT", "NTFS", "FAT32"):
+            messagebox.showerror("Erro", "Escolha exFAT, NTFS ou FAT32.")
+            return
+        label = simpledialog.askstring("Formatar midia", "Rotulo do volume:", initialvalue=m.get("Model") or "MIDIA") or ""
+        if not messagebox.askyesno("ATENCAO - FORMATAR", f"Todos os dados de {letter}: serao APAGADOS.\nFormatar como {fs}?"):
+            return
+        self.media_status.set(f"Formatando {letter}: como {fs}...")
+        self.media_prog["value"] = 20
+        def worker():
+            ok, out = format_media(letter, fs=fs, label=label)
+            def ui():
+                self.media_prog["value"] = 100 if ok else 0
+                self.media_status.set("Formatacao concluida." if ok else f"Falha: {out}")
+                if not ok:
+                    messagebox.showerror("Formatar", out)
+                self._load_media()
+            self.after(0, ui)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _media_prepare(self):
+        m = self._selected_media()
+        if not m:
+            return
+        if not self._ensure_admin("Apagar e reparticionar midia"):
+            return
+        if m.get("IsBoot") or m.get("IsSystem"):
+            messagebox.showerror("BLOQUEADO", "Esta midia contem o Windows em execucao.")
+            return
+        fs = simpledialog.askstring("Reparticionar", "Sistema de arquivos (exFAT, NTFS, FAT32):", initialvalue="exFAT")
+        if not fs:
+            return
+        style = simpledialog.askstring("Reparticionar", "Tabela de particoes (MBR ou GPT):", initialvalue="MBR")
+        if not style:
+            return
+        label = simpledialog.askstring("Reparticionar", "Rotulo do volume:", initialvalue="MIDIA") or ""
+        typed = simpledialog.askstring("CONFIRMACAO FINAL",
+                                       f"Todos os dados e particoes de {m.get('Model')} ({self.fmt(m.get('Size') or 0)}) serao APAGADOS.\n"
+                                       "Digite APAGAR para continuar:")
+        if (typed or "").strip().upper() != "APAGAR":
+            return
+        self.media_status.set("Apagando e recriando particao...")
+        self.media_prog["value"] = 15
+        def worker():
+            ok, out = wipe_and_partition(int(m["Number"]), fs=fs, label=label, partition_style=style)
+            def ui():
+                self.media_prog["value"] = 100 if ok else 0
+                self.media_status.set("Midia reparticionada com sucesso." if ok else f"Falha: {out[-500:]}")
+                refresh_volumes()
+                self._load_media()
+            self.after(0, ui)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _media_write_iso(self):
+        m = self._selected_media()
+        if not m or not self._ensure_admin("Gravar ISO em USB"):
+            return
+        if m.get("IsBoot") or m.get("IsSystem"):
+            messagebox.showerror("BLOQUEADO", "Esta midia contem o Windows em execucao.")
+            return
+        iso = filedialog.askopenfilename(title="Escolha a ISO ou imagem para gravar",
+                                         filetypes=[("Imagens", "*.iso *.img *.raw *.bin"), ("Todos", "*.*")])
+        if not iso:
+            return
+        typed = simpledialog.askstring("CONFIRMACAO FINAL",
+                                       f"Gravar {os.path.basename(iso)} em {m.get('Model')}?\n"
+                                       "Todas as particoes e dados da midia serao APAGADOS.\nDigite APAGAR para continuar:")
+        if (typed or "").strip().upper() != "APAGAR":
+            return
+        self._iso_cancel = threading.Event()
+        self.media_prog["value"] = 0
+        self.media_status.set("Gravando imagem na midia...")
+        def worker():
+            ok, msg = write_iso_to_media(iso, int(m["Number"]),
+                                         progress_cb=lambda pct, txt: self.after(0, lambda: (self.media_prog.__setitem__("value", pct), self.media_status.set(txt))),
+                                         cancel=self._iso_cancel)
+            def ui():
+                self.media_status.set(msg)
+                if ok:
+                    self.media_prog["value"] = 100
+                self._load_media()
+            self.after(0, ui)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _media_eject(self):
+        m = self._selected_media()
+        if not m:
+            return
+        letter = self._media_letter(m)
+        if not letter:
+            messagebox.showerror("Erro", "Nao ha volume montado para ejetar.")
+            return
+        if not messagebox.askyesno("Ejetar", f"Ejetar {letter}: com seguranca?\nFeche arquivos abertos na midia antes."):
+            return
+        ok, msg = eject_media(letter)
+        self.media_status.set(msg)
+        if not ok:
+            messagebox.showerror("Ejetar", msg)
+        self._load_media()
+
+    def _media_write_protect(self):
+        m = self._selected_media()
+        if not m or not self._ensure_admin("Protecao contra escrita"):
+            return
+        locked = not bool(m.get("IsReadOnly"))
+        if locked and not messagebox.askyesno("Protecao contra escrita", f"Tornar {m.get('Model')} somente leitura?"):
+            return
+        ok, msg = set_write_protection(int(m["Number"]), locked)
+        self.media_status.set("Protecao ativada." if ok and locked else ("Protecao removida." if ok else f"Falha: {msg}"))
+        self._load_media()
+
+    def _media_space(self):
+        m = self._selected_media()
+        if not m:
+            return
+        letter = self._media_letter(m)
+        if not letter:
+            messagebox.showerror("Erro", "A midia nao tem volume com letra.")
+            return
+        self.media_status.set(f"Analisando espaco de {letter}:...")
+        def worker():
+            try:
+                rep = media_space_report(letter)
+                def ui():
+                    if not rep:
+                        self.media_status.set("Nao foi possivel analisar o espaco.")
+                        return
+                    lines = [f"Midia {rep['root']}: {rep['files']} arquivos, {self.fmt(rep['total'])}",
+                             "", "Maiores pastas:"]
+                    for t in rep["top"]:
+                        lines.append(f"  {self.fmt(t['size']):>12}  {t['name']}  ({t['files']} arquivos)")
+                    self.media_text.delete("1.0", "end")
+                    self.media_text.insert("1.0", "\n".join(lines))
+                    self.media_status.set("Analise de espaco concluida.")
+                self.after(0, ui)
+            except Exception as e:
+                self.after(0, lambda err=e: self.media_status.set(f"Erro: {err}"))
+        threading.Thread(target=worker, daemon=True).start()
 
     # ===== CONTEXT MENU & ABOUT =====
     def _bind_context_menu(self, tree, path_col, allow_drill=False):

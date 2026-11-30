@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Nucleo do Gestor de Disco v4.0: SMART portatil, MFT/scan, WMI Windows 11 e historico."""
+"""Nucleo do Gestor de Disco v5.1: SMART portatil, MFT/scan, WMI Windows 11 e historico."""
 import os
 import sys
 import shutil
@@ -10,7 +10,7 @@ import ctypes
 from datetime import datetime
 
 APP_NAME = "Gestor de Disco"
-VERSION = "5.0"
+VERSION = "5.1"
 BUILD_DATE = "30/11/2026"
 AUTHOR = "Regis Padua"
 

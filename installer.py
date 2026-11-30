@@ -4,8 +4,8 @@ import os, sys, shutil, subprocess, tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 APP_NAME = "Gestor de Disco"
-VERSION = "5.0"
-EXE_NAME = "GestorDeDisco_v5.0.exe"
+VERSION = "5.1"
+EXE_NAME = "GestorDeDisco_v5.1.exe"
 
 
 def resource_path(rel):
