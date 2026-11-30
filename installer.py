@@ -4,8 +4,8 @@ import os, sys, shutil, subprocess, tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 APP_NAME = "Gestor de Disco"
-VERSION = "3.1"
-EXE_NAME = "GestorDeDisco_v3.1.exe"
+VERSION = "5.0"
+EXE_NAME = "GestorDeDisco_v5.0.exe"
 
 
 def resource_path(rel):
@@ -58,7 +58,8 @@ class Installer(tk.Tk):
         try:
             import psutil
             for proc in psutil.process_iter(["name"]):
-                if proc.info["name"] and proc.info["name"].lower() == EXE_NAME.lower():
+                pname = (proc.info["name"] or "").lower()
+                if pname.startswith("gestordedisco") and pname.endswith(".exe") and "setup" not in pname:
                     if not messagebox.askyesno("App em execucao", "O Gestor de Disco esta aberto. Deseja fecha-lo para continuar?"):
                         return
                     try:
