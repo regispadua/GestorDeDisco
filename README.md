@@ -15,9 +15,6 @@ Aplicativo Windows para análise de espaço em disco (estilo TreeSize) e anális
 
 <!-- Adicione capturas em docs/screenshots/ -->
 ![Espaço em disco](docs/screenshots/espaco.png)
-![Saúde do disco](docs/screenshots/saude.png)
-![Duplicatas](docs/screenshots/duplicatas.png)
-![Limpeza](docs/screenshots/limpeza.png)
 
 ## Requisitos
 
